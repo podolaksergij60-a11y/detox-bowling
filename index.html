@@ -761,3 +761,36 @@
   </script>
 </body>
 </html>
+function resizeCanvas() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const w = Math.max(1, rect.width);
+  const h = Math.max(1, rect.height);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function showGame() {
+  lobbyScreen.classList.remove('active');
+  gameScreen.classList.add('active');
+  closeHint.classList.remove('show');
+  requestAnimationFrame(() => {
+    resizeCanvas();
+    startBeat();
+  });
+}
+
+document.getElementById('closeBtn').onclick = () => {
+  try {
+    if (tg && typeof tg.close === 'function') {
+      tg.close();
+      setTimeout(() => {
+        if (gameScreen.classList.contains('active')) showLobby();
+      }, 250);
+      return;
+    }
+  } catch {}
+  showLobby();
+  showToast('Закрити вкладку можна зверху зліва ✕');
+};
