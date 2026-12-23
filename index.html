@@ -805,5 +805,93 @@
     window.resizeCanvas();
   }
 </script>
+  <script>
+(function () {
+  const BOT_USERNAME = "detoxahbot";
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg && typeof tg.ready === "function") tg.ready();
+
+  function generateRoomCode() {
+    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let out = "";
+    for (let i = 0; i < 8; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    return out;
+  }
+
+  function getDuelCode() {
+    const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param ? tg.initDataUnsafe.start_param : "";
+    if (sp.startsWith("bowl_duel_")) return sp.slice("bowl_duel_".length);
+    if (sp.startsWith("bowl_")) return sp.slice("bowl_".length);
+    const q = new URLSearchParams(window.location.search).get("duel");
+    return q || generateRoomCode();
+  }
+
+  const duelCode = getDuelCode();
+  const deepLink = `https://t.me/${BOT_USERNAME}?start=bowl_duel_${encodeURIComponent(duelCode)}`;
+  const shareUrl =
+    "https://t.me/share/url?" +
+    new URLSearchParams({
+      url: deepLink,
+      text: "🎳 Го на дуель у боулінг у DETOX AI!"
+    }).toString();
+
+  window.DETOX_DUEL_CODE = duelCode;
+  window.DETOX_DUEL_LINK = deepLink;
+  window.DETOX_DUEL_SHARE_URL = shareUrl;
+
+  function applyInviteUI() {
+    const box = document.querySelector("#duelInviteLink, .duel-link, [data-duel-link]");
+    if (box) {
+      if ("value" in box) box.value = deepLink;
+      else box.textContent = deepLink;
+    }
+
+    document.querySelectorAll("a, button").forEach((el) => {
+      const txt = (el.textContent || "").trim().toLowerCase();
+      if (txt.includes("github.io") || txt.includes("podolaksergij60-a11y")) {
+        if (el.tagName === "A") el.href = deepLink;
+        el.textContent = deepLink;
+      }
+    });
+  }
+
+  window.copyDuelInvite = async function () {
+    try {
+      await navigator.clipboard.writeText(deepLink);
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = deepLink;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    if (tg && typeof tg.showPopup === "function") {
+      tg.showPopup({
+        title: "Скопійовано",
+        message: "Посилання запрошення через @detoxahbot скопійовано.",
+        buttons: [{ type: "ok" }]
+      });
+    }
+  };
+
+  window.shareDuelInTelegram = function () {
+    if (tg && typeof tg.openTelegramLink === "function") {
+      tg.openTelegramLink(shareUrl);
+    } else {
+      window.open(shareUrl, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", applyInviteUI);
+  } else {
+    applyInviteUI();
+  }
+
+  const obs = new MutationObserver(applyInviteUI);
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>
