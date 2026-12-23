@@ -804,93 +804,93 @@
   if (typeof gameScreen !== 'undefined' && gameScreen.classList.contains('active')) {
     window.resizeCanvas();
   }
-</script>
+  </script>
   <script>
 (function () {
   const BOT_USERNAME = "detoxahbot";
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   if (tg && typeof tg.ready === "function") tg.ready();
 
-  function generateRoomCode() {
-    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-    let out = "";
-    for (let i = 0; i < 8; i++) out += chars[Math.floor(Math.random() * chars.length)];
-    return out;
+  function extractDuelCode(raw) {
+    if (!raw) return null;
+    const m = String(raw).match(/[?&]duel=([a-zA-Z0-9_-]+)/);
+    return m ? m[1] : null;
   }
 
-  function getDuelCode() {
+  function getInitialDuelCode() {
     const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param ? tg.initDataUnsafe.start_param : "";
     if (sp.startsWith("bowl_duel_")) return sp.slice("bowl_duel_".length);
     if (sp.startsWith("bowl_")) return sp.slice("bowl_".length);
     const q = new URLSearchParams(window.location.search).get("duel");
-    return q || generateRoomCode();
+    return q || null;
   }
 
-  const duelCode = getDuelCode();
-  const deepLink = `https://t.me/${BOT_USERNAME}?start=bowl_duel_${encodeURIComponent(duelCode)}`;
-  const shareUrl =
-    "https://t.me/share/url?" +
-    new URLSearchParams({
-      url: deepLink,
-      text: "🎳 Го на дуель у боулінг у DETOX AI!"
-    }).toString();
+  function toBotLink(code) {
+    const safe = code || getInitialDuelCode() || "lobby";
+    return `https://t.me/${BOT_USERNAME}?start=bowl_duel_${encodeURIComponent(safe)}`;
+  }
 
-  window.DETOX_DUEL_CODE = duelCode;
-  window.DETOX_DUEL_LINK = deepLink;
-  window.DETOX_DUEL_SHARE_URL = shareUrl;
+  function rewriteInviteNodes() {
+    const fallbackCode = getInitialDuelCode();
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let n;
+    while ((n = walker.nextNode())) textNodes.push(n);
 
-  function applyInviteUI() {
-    const box = document.querySelector("#duelInviteLink, .duel-link, [data-duel-link]");
-    if (box) {
-      if ("value" in box) box.value = deepLink;
-      else box.textContent = deepLink;
+    for (const node of textNodes) {
+      const val = node.nodeValue || "";
+      if (val.includes("github.io/detox-bowling")) {
+        const code = extractDuelCode(val) || fallbackCode || "lobby";
+        node.nodeValue = val.replace(/https?:\/\/[^\s]*github\.io\/detox-bowling[^\s]*/g, toBotLink(code));
+      }
     }
 
-    document.querySelectorAll("a, button").forEach((el) => {
-      const txt = (el.textContent || "").trim().toLowerCase();
-      if (txt.includes("github.io") || txt.includes("podolaksergij60-a11y")) {
-        if (el.tagName === "A") el.href = deepLink;
-        el.textContent = deepLink;
+    document.querySelectorAll("input, textarea").forEach((el) => {
+      const val = el.value || "";
+      if (val.includes("github.io/detox-bowling")) {
+        const code = extractDuelCode(val) || fallbackCode || "lobby";
+        el.value = val.replace(/https?:\/\/[^\s]*github\.io\/detox-bowling[^\s]*/g, toBotLink(code));
       }
+    });
+
+    document.querySelectorAll("a[href*='github.io/detox-bowling']").forEach((a) => {
+      const code = extractDuelCode(a.href) || fallbackCode || "lobby";
+      a.href = toBotLink(code);
     });
   }
 
-  window.copyDuelInvite = async function () {
-    try {
-      await navigator.clipboard.writeText(deepLink);
-    } catch (_) {
-      const ta = document.createElement("textarea");
-      ta.value = deepLink;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    }
-    if (tg && typeof tg.showPopup === "function") {
-      tg.showPopup({
-        title: "Скопійовано",
-        message: "Посилання запрошення через @detoxahbot скопійовано.",
-        buttons: [{ type: "ok" }]
-      });
-    }
-  };
-
-  window.shareDuelInTelegram = function () {
-    if (tg && typeof tg.openTelegramLink === "function") {
-      tg.openTelegramLink(shareUrl);
-    } else {
-      window.open(shareUrl, "_blank", "noopener,noreferrer");
-    }
-  };
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", applyInviteUI);
-  } else {
-    applyInviteUI();
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = function (text) {
+      if (typeof text === "string" && text.includes("github.io/detox-bowling")) {
+        const code = extractDuelCode(text) || getInitialDuelCode() || "lobby";
+        return origWrite(toBotLink(code));
+      }
+      return origWrite(text);
+    };
   }
 
-  const obs = new MutationObserver(applyInviteUI);
-  obs.observe(document.documentElement, { childList: true, subtree: true });
+  let scheduled = false;
+  function scheduleRewrite() {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      rewriteInviteNodes();
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", rewriteInviteNodes);
+  } else {
+    rewriteInviteNodes();
+  }
+
+  new MutationObserver(scheduleRewrite).observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: true
+  });
 })();
 </script>
 </body>
