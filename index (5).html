@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DETOX AI: Боулінг</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #08120c;
+      --panel: #0f2217;
+      --border: #1e4d30;
+      --accent: #2ee66b;
+      --text: #e9fff0;
+      --muted: #8cb59a;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #133520, var(--bg) 70%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .game-shell {
+      width: 100%;
+      max-width: 440px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 16px 40px rgba(0,0,0,.45);
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .badge {
+      background: rgba(46,230,107,.12);
+      border: 1px solid rgba(46,230,107,.35);
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .btn {
+      width: 100%;
+      border: 0;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform .12s ease, opacity .15s ease;
+    }
+    .btn:active { transform: scale(.98); }
+    .btn-primary { background: var(--accent); color: #05200e; }
+    .btn-secondary { background: #173623; color: var(--text); border: 1px solid var(--border); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    input {
+      flex: 1;
+      background: #09170f;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 11px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    .lane {
+      height: 260px;
+      border-radius: 16px;
+      background: linear-gradient(180deg, #0b1c12 0%, #194228 65%, #122d1c 100%);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    .pins { letter-spacing: 6px; font-size: 20px; }
+    .ball { font-size: 40px; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,.78);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .hidden { display: none !important; }
+    .modal {
+      width: 100%;
+      max-width: 410px;
+      background: #0d1f14;
+      border: 1px solid var(--accent);
+      border-radius: 20px;
+      padding: 20px;
+      text-align: center;
+    }
+    .slots {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin: 16px 0;
+    }
+    .slot {
+      background: #08140d;
+      border: 1px dashed var(--border);
+      border-radius: 16px;
+      padding: 14px 10px;
+      min-height: 122px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .slot.filled { border-style: solid; border-color: var(--accent); }
+    .avatar {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: #173623;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      overflow: hidden;
+    }
+    .avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .code-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #07120c;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      font-family: monospace;
+      font-size: 14px;
+    }
+    .countdown {
+      font-size: 34px;
+      font-weight: 900;
+      color: var(--accent);
+      margin: 10px 0;
+    }
+    .muted { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="game-shell">
+    <div class="topbar">
+      <div class="badge" id="match-status">Офлайн / Лобі</div>
+      <div class="badge" id="score-board">0 : 0</div>
+    </div>
+
+    <div class="lane">
+      <div class="muted">КЕГЛІ</div>
+      <div class="pins" id="pins">🎳 🎳 🎳 🎳 🎳</div>
+      <div class="ball" id="ball">⚫</div>
+      <button class="btn btn-primary" id="btn-roll" onclick="rollBall()">Кинути кулю</button>
+    </div>
+
+    <div class="row">
+      <button class="btn btn-primary" onclick="openLobbyModal('create')">Створити лобі</button>
+      <button class="btn btn-secondary" onclick="openLobbyModal('join')">Ввійти в лобі</button>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="lobby-modal">
+    <div class="modal">
+      <h3 style="margin:0 0 6px;">Кімната дуелі</h3>
+      <div class="muted" id="lobby-role-label">Створи або введи ID лобі</div>
+
+      <div id="join-controls" class="row hidden">
+        <input id="join-code-input" placeholder="Введи ID лобі (напр. bowl_abc123)" />
+        <button class="btn btn-primary" style="width:auto;" onclick="joinByInput()">Увійти</button>
+      </div>
+
+      <div class="code-box" style="margin-top:12px;">
+        <span id="lobby-id-display">—</span>
+        <button class="btn btn-secondary" style="width:auto;padding:6px 10px;font-size:12px;" onclick="copyLobbyId()">Копіювати ID</button>
+      </div>
+
+      <div class="slots">
+        <div class="slot" id="host-slot">
+          <div class="avatar" id="host-avatar">？</div>
+          <div id="host-name" style="font-weight:700;">Пусто</div>
+          <div class="muted">Хост</div>
+        </div>
+        <div class="slot" id="guest-slot">
+          <div class="avatar" id="guest-avatar">＋</div>
+          <div id="guest-name" style="font-weight:700;">Очікування друга</div>
+          <div class="muted">Суперник</div>
+        </div>
+      </div>
+
+      <div class="countdown hidden" id="countdown-box">5</div>
+
+      <button class="btn btn-primary hidden" id="btn-start-match" onclick="hostStartMatch()" disabled>
+        Старт (чекаємо друга)
+      </button>
+      <div class="muted hidden" id="guest-wait-msg" style="margin-bottom:10px;">
+        Очікуємо, поки творець лобі натисне Старт...
+      </div>
+      <button class="btn btn-secondary" style="margin-top:8px;" onclick="closeLobbyModal()">Закрити</button>
+    </div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    tg?.ready?.();
+    tg?.expand?.();
+
+    const tgUser = tg?.initDataUnsafe?.user || {};
+    const urlParams = new URLSearchParams(location.search);
+    const me = {
+      id: String(urlParams.get("uid") || tgUser.id || "u_" + Math.random().toString(36).slice(2, 7)),
+      name: tgUser.first_name || "Гравець",
+      photo: tgUser.photo_url || ""
+    };
+
+    let lobbyId = (urlParams.get("duel") || localStorage.getItem("bowl_lobby_id") || "").replace(/^bowl_duel_/, "");
+    let myRole = urlParams.get("role") || "host";
+    let currentState = null;
+    let countdownInterval = null;
+    let pollInterval = null;
+    let myScore = 0;
+    let oppScore = 0;
+
+    const channel = ("BroadcastChannel" in window) ? new BroadcastChannel("detox_bowling_sync") : null;
+    if (channel) {
+      channel.onmessage = (ev) => {
+        if (ev.data?.lobbyId === lobbyId && ev.data?.state) applyState(ev.data.state);
+      };
+    }
+    window.addEventListener("storage", (ev) => {
+      if (lobbyId && ev.key === "bowl_lobby_" + lobbyId && ev.newValue) {
+        applyState(JSON.parse(ev.newValue));
+      }
+    });
+
+    function saveState(state) {
+      currentState = state;
+      localStorage.setItem("bowl_lobby_id", state.id);
+      localStorage.setItem("bowl_lobby_" + state.id, JSON.stringify(state));
+      channel?.postMessage({ lobbyId: state.id, state });
+      renderLobby(state);
+    }
+
+    function loadState(id) {
+      const raw = localStorage.getItem("bowl_lobby_" + id);
+      return raw ? JSON.parse(raw) : null;
+    }
+
+    function setAvatar(el, user) {
+      if (!user) { el.innerHTML = "＋"; return; }
+      if (user.photo) {
+        el.innerHTML = `<img src="${user.photo}" alt="" />`;
+      } else {
+        el.textContent = (user.name || "Г")[0].toUpperCase();
+      }
+    }
+
+    function renderLobby(state) {
+      if (!state) return;
+      document.getElementById("lobby-id-display").textContent = state.id;
+      document.getElementById("lobby-role-label").textContent =
+        myRole === "host" ? "Ти творець лобі — скинь ID другу" : "Ти увійшов у лобі як суперник";
+
+      const hostSlot = document.getElementById("host-slot");
+      const guestSlot = document.getElementById("guest-slot");
+      hostSlot.classList.toggle("filled", Boolean(state.host));
+      guestSlot.classList.toggle("filled", Boolean(state.guest));
+
+      setAvatar(document.getElementById("host-avatar"), state.host);
+      document.getElementById("host-name").textContent = state.host ? state.host.name : "Пусто";
+
+      setAvatar(document.getElementById("guest-avatar"), state.guest);
+      document.getElementById("guest-name").textContent = state.guest ? state.guest.name : "Очікування друга";
+
+      const startBtn = document.getElementById("btn-start-match");
+      const guestWait = document.getElementById("guest-wait-msg");
+      const hasOpponent = Boolean(state.host && state.guest && state.host.id !== state.guest.id);
+
+      if (myRole === "host") {
+        startBtn.classList.remove("hidden");
+        guestWait.classList.add("hidden");
+        startBtn.disabled = !hasOpponent;
+        startBtn.textContent = hasOpponent ? "Старт (5 сек)" : "Старт (чекаємо друга)";
+      } else {
+        startBtn.classList.add("hidden");
+        guestWait.classList.toggle("hidden", state.status === "countdown" || state.status === "playing");
+      }
+
+      if (state.status === "countdown" && state.startAt) {
+        startCountdown(state.startAt);
+      } else if (state.status === "playing") {
+        document.getElementById("lobby-modal").classList.add("hidden");
+        const opp = myRole === "host" ? state.guest : state.host;
+        document.getElementById("match-status").textContent = `VS ${opp?.name || "Гравець"}`;
+      }
+    }
+
+    function applyState(state) {
+      currentState = state;
+      renderLobby(state);
+    }
+
+    function openLobbyModal(mode) {
+      document.getElementById("lobby-modal").classList.remove("hidden");
+      const joinControls = document.getElementById("join-controls");
+      if (mode === "join") {
+        joinControls.classList.remove("hidden");
+        document.getElementById("join-code-input").focus();
+      } else {
+        joinControls.classList.add("hidden");
+        createLobby();
+      }
+    }
+
+    function closeLobbyModal() {
+      document.getElementById("lobby-modal").classList.add("hidden");
+    }
+
+    function createLobby() {
+      myRole = "host";
+      lobbyId = "bowl_" + Math.random().toString(36).slice(2, 8);
+      const state = {
+        id: lobbyId,
+        host: me,
+        guest: null,
+        status: "waiting",
+        startAt: null
+      };
+      saveState(state);
+      startPolling();
+    }
+
+    function joinByInput() {
+      const val = document.getElementById("join-code-input").value.trim().replace(/^bowl_duel_/, "");
+      if (!val) return;
+      joinLobby(val);
+    }
+
+    function joinLobby(code) {
+      lobbyId = code;
+      let state = loadState(code);
+      if (!state) {
+        state = { id: code, host: { id: "remote_host", name: "Творець лобі", photo: "" }, guest: null, status: "waiting", startAt: null };
+      }
+      if (state.host && state.host.id !== me.id) {
+        myRole = "guest";
+        state.guest = me;
+      } else {
+        myRole = "host";
+        state.host = me;
+      }
+      document.getElementById("join-controls").classList.add("hidden");
+      saveState(state);
+      startPolling();
+    }
+
+    function copyLobbyId() {
+      if (!lobbyId) return;
+      navigator.clipboard?.writeText(lobbyId);
+      tg?.showPopup?.({ message: `ID скопійовано: ${lobbyId}` });
+    }
+
+    function hostStartMatch() {
+      if (myRole !== "host" || !currentState?.guest) return;
+      const state = {
+        ...currentState,
+        status: "countdown",
+        startAt: Date.now() + 5000
+      };
+      saveState(state);
+    }
+
+    function startCountdown(startAt) {
+      if (countdownInterval) return;
+      const box = document.getElementById("countdown-box");
+      box.classList.remove("hidden");
+      countdownInterval = setInterval(() => {
+        const left = Math.max(0, Math.ceil((startAt - Date.now()) / 1000));
+        box.textContent = left > 0 ? String(left) : "СТАРТ!";
+        if (left <= 0) {
+          clearInterval(countdownInterval);
+          countdownInterval = null;
+          box.classList.add("hidden");
+          const next = { ...(currentState || {}), status: "playing" };
+          saveState(next);
+        }
+      }, 150);
+    }
+
+    function startPolling() {
+      if (pollInterval) clearInterval(pollInterval);
+      pollInterval = setInterval(() => {
+        if (!lobbyId) return;
+        const fresh = loadState(lobbyId);
+        if (fresh && JSON.stringify(fresh) !== JSON.stringify(currentState)) {
+          applyState(fresh);
+        }
+      }, 700);
+    }
+
+    function rollBall() {
+      const knocked = Math.floor(Math.random() * 6);
+      myScore += knocked;
+      document.getElementById("score-board").textContent = `${myScore} : ${oppScore}`;
+      document.getElementById("pins").textContent = "🎳 ".repeat(Math.max(0, 5 - knocked)) || "STRIKE!";
+    }
+
+    if (lobbyId) {
+      const existing = loadState(lobbyId);
+      if (existing) {
+        if (myRole === "guest" && existing.host?.id !== me.id) {
+          existing.guest = me;
+          saveState(existing);
+        } else {
+          currentState = existing;
+          renderLobby(existing);
+        }
+      } else {
+        document.getElementById("lobby-id-display").textContent = lobbyId;
+      }
+      startPolling();
+    }
+  </script>
+</body>
+</html>
