@@ -1816,5 +1816,45 @@ if (createBtn && typeof openCreateRoom === "function") createBtn.onclick = openC
 if (joinBtn && typeof confirmJoinById === "function") joinBtn.onclick = confirmJoinById;
     })();
   </script>
+  <script>
+(function () {
+  const TARGET_TEXT = "біт_mixed.mp3";
+  const NEW_TEXT = "ПОВІДОМИТИ ПРО ПОМИЛКУ В @detoxbotai";
+  const BOT_URL = "https://t.me/detoxbotai";
+
+  function replaceBowlingSubtitle() {
+    document.querySelectorAll("p, span, div, small, h2, h3, a").forEach((el) => {
+      if (el.dataset.bugLinkApplied) return;
+      if (el.children.length > 0) return;
+
+      const text = (el.textContent || "").trim();
+      if (text.includes(TARGET_TEXT) && text.includes("Ліміт:")) {
+        el.dataset.bugLinkApplied = "1";
+
+        if (el.tagName === "A") {
+          el.href = BOT_URL;
+          el.target = "_blank";
+          el.rel = "noopener noreferrer";
+          el.textContent = NEW_TEXT;
+        } else {
+          const link = document.createElement("a");
+          link.href = BOT_URL;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = NEW_TEXT;
+          link.style.cssText = "color: inherit; text-decoration: underline; cursor: pointer;";
+          el.replaceChildren(link);
+        }
+      }
+    });
+  }
+
+  replaceBowlingSubtitle();
+  document.addEventListener("DOMContentLoaded", replaceBowlingSubtitle);
+
+  const observer = new MutationObserver(replaceBowlingSubtitle);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>
