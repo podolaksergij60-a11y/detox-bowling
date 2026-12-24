@@ -2420,5 +2420,77 @@ if (joinBtn && typeof confirmJoinById === "function") joinBtn.onclick = confirmJ
   }, 2500);
 })();
 </script>
+  <script>
+(function () {
+  const DB_ROOT = "https://detoxbotai-default-rtdb.europe-west1.firebasedatabase.app";
+  const STORAGE_KEY = "__detoxActiveLobbyId";
+  const PARAM_KEYS = ["lobby", "duel", "room"];
+
+  // Лише легке збереження lobbyId при кліку по кнопках лобі/виходу (без canvas getImageData і без setInterval)
+  function getLobbyId() {
+    const p = new URLSearchParams(location.search);
+    for (const k of PARAM_KEYS) {
+      const v = p.get(k);
+      if (v) return String(v).trim();
+    }
+    try {
+      return (
+        window.currentLobbyId ||
+        window.lobbyId ||
+        sessionStorage.getItem(STORAGE_KEY) ||
+        ""
+      ).toString().trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function saveLobbyId(id) {
+    if (!id) return;
+    try { sessionStorage.setItem(STORAGE_KEY, String(id).trim()); } catch (_) {}
+  }
+
+  document.addEventListener("click", (e) => {
+    const id = getLobbyId();
+    if (id) saveLobbyId(id);
+
+    const btn = e.target.closest("button, a, [role='button']");
+    if (!btn) return;
+    const label = (btn.textContent || "").trim().toLowerCase();
+
+    if (/створити лобі|нова гра|грати знову/i.test(label)) {
+      try { sessionStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      window.currentLobbyId = null;
+      window.lobbyId = null;
+      return;
+    }
+
+    const modal = btn.closest('[class*="result"], [class*="gameover"], [class*="finish"], [id*="result"], [id*="gameover"]');
+    if (modal && /в меню|головне меню|вийти|завершити|до лобі/i.test(label)) {
+      const lobbyId = getLobbyId();
+      if (lobbyId) {
+        fetch(`${DB_ROOT}/lobbies/${encodeURIComponent(lobbyId)}.json`, {
+          method: "DELETE",
+          keepalive: true
+        }).catch(() => {});
+      }
+      try { sessionStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      window.currentLobbyId = null;
+      window.lobbyId = null;
+    }
+  }, true);
+
+  window.addEventListener("pagehide", () => {
+    const modal = document.querySelector('[class*="result"], [class*="gameover"], [class*="finish"], [id*="result"], [id*="gameover"]');
+    const lobbyId = getLobbyId();
+    if (modal && lobbyId) {
+      fetch(`${DB_ROOT}/lobbies/${encodeURIComponent(lobbyId)}.json`, {
+        method: "DELETE",
+        keepalive: true
+      }).catch(() => {});
+    }
+  }, { once: true });
+})();
+</script>
 </body>
 </html>
