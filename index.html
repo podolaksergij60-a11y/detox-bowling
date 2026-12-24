@@ -1810,6 +1810,10 @@
         document.getElementById("joinIdInput").value = inviteLobbyId;
         confirmJoinById();
       }
+      const createBtn = document.getElementById("createRoomBtn");
+const joinBtn = document.getElementById("confirmJoinBtn");
+if (createBtn && typeof openCreateRoom === "function") createBtn.onclick = openCreateRoom;
+if (joinBtn && typeof confirmJoinById === "function") joinBtn.onclick = confirmJoinById;
     })();
   </script>
 </body>
