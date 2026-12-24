@@ -1527,5 +1527,20 @@
       confirmJoinById();
     }
   </script>
+  <script type="module">
+  import {
+    getLobbyIdFromUrl,
+    createLobby,
+    joinLobby,
+    patchLobby,
+    watchLobby,
+  } from "./bowling-lobby-sync.js?v=4";
+
+  // Прив'яжи createLobby / joinLobby / watchLobby до своїх модалок і кнопок
+  const inviteLobbyId = getLobbyIdFromUrl();
+  if (inviteLobbyId) {
+    // Відкрий модалку входу та підпишись на оновлення кімнати
+  }
+  </script>
 </body>
 </html>
