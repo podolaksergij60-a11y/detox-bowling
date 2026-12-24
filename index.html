@@ -1856,5 +1856,452 @@ if (joinBtn && typeof confirmJoinById === "function") joinBtn.onclick = confirmJ
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
 </script>
+<script>
+(function () {
+  const DB_ROOT = "https://detoxbotai-default-rtdb.europe-west1.firebasedatabase.app";
+  const MAX_FRAMES = 3;
+  const TURN_WATCHDOG_MS = 12000;
+
+  let lastTurnKey = "";
+  let watchdogTimer = null;
+  let matchFinished = false;
+  let cleanupDone = false;
+  let lastLobbyId = "";
+
+  function ensureSyncDelete() {
+    if (window.BowlingSync && typeof window.BowlingSync.deleteLobby !== "function") {
+      window.BowlingSync.deleteLobby = async (id) => {
+        if (!id) return null;
+        const res = await fetch(`${DB_ROOT}/lobbies/${encodeURIComponent(id)}.json`, {
+          method: "DELETE",
+          keepalive: true
+        });
+        if (!res.ok) throw new Error(`FB DELETE ${res.status}`);
+        return res.json();
+      };
+    }
+  }
+
+  function getLobbyId() {
+    const syncId = window.BowlingSync && typeof window.BowlingSync.getLobbyIdFromUrl === "function"
+      ? window.BowlingSync.getLobbyIdFromUrl()
+      : null;
+    const params = new URLSearchParams(location.search);
+    const id =
+      syncId ||
+      params.get("lobby") ||
+      params.get("duel") ||
+      params.get("room") ||
+      window.currentLobbyId ||
+      window.lobbyId ||
+      lastLobbyId;
+
+    if (id) {
+      lastLobbyId = String(id).trim();
+      return lastLobbyId;
+    }
+
+    const text = document.body.innerText || "";
+    const labeledMatch = text.match(/(?:ID\s*ЛОБІ|КОД\s*КІМНАТИ|ЛОБІ)\s*[:#-]?\s*([a-z0-9]{4,10})/i);
+    if (labeledMatch) {
+      lastLobbyId = labeledMatch[1].trim();
+      return lastLobbyId;
+    }
+    return "";
+  }
+
+  function clearUrlLobbyParams() {
+    try {
+      const url = new URL(window.location.href);
+      ["lobby", "duel", "room"].forEach((k) => url.searchParams.delete(k));
+      history.replaceState(null, "", url.toString());
+    } catch (_) {}
+  }
+
+  function resetPinsSafe() {
+    if (typeof window.resetBowlingPins === "function") {
+      try { window.resetBowlingPins(); return; } catch (_) {}
+    }
+    if (typeof window.resetPins === "function") {
+      try { window.resetPins(); return; } catch (_) {}
+    }
+
+    const pins = document.querySelectorAll('[class*="pin"], [id*="pin"], svg ellipse, svg circle, svg path[data-pin]');
+    pins.forEach((el) => {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || parseFloat(style.opacity || "1") === 0) {
+        el.style.display = "";
+        el.style.opacity = "1";
+      }
+    });
+  }
+
+  function getMeterAccuracy() {
+    const slider = document.querySelector('input[type="range"]');
+    if (slider) {
+      const min = parseFloat(slider.min || "0");
+      const max = parseFloat(slider.max || "100");
+      const val = parseFloat(slider.value || "50");
+      const norm = (val - (min + max) / 2) / ((max - min) / 2 || 1);
+      return Math.min(1, Math.abs(norm));
+    }
+    const marker = document.querySelector('[class*="cursor"], [class*="indicator"], [class*="needle"], [id*="cursor"]');
+    const bar = marker && marker.parentElement;
+    if (marker && bar) {
+      const m = marker.getBoundingClientRect();
+      const b = bar.getBoundingClientRect();
+      if (b.width > 10) {
+        const center = b.left + b.width / 2;
+        const pos = m.left + m.width / 2;
+        return Math.min(1, Math.abs(pos - center) / (b.width / 2));
+      }
+    }
+    return 0.5;
+  }
+
+  function patchThrowLogic() {
+    const throwBtn = Array.from(document.querySelectorAll("button")).find((b) =>
+      /кинути кулю/i.test(b.textContent || "")
+    );
+    if (!throwBtn || throwBtn.dataset.detoxGuard) return;
+    throwBtn.dataset.detoxGuard = "1";
+
+    throwBtn.addEventListener("click", () => {
+      window.__detoxLastThrowMiss = getMeterAccuracy() > 0.72;
+      setTimeout(() => {
+        resetPinsSafe();
+        unlockIfStuck();
+      }, 900);
+    }, true);
+  }
+
+  function parseScoreboard() {
+    const text = document.body.innerText || "";
+    const scoreMatch = text.match(/РАХУНОК\s*(\d+)\s*[:：]\s*(\d+)/i);
+    const frameMatch = text.match(/Фрейм\s*(\d+)\s*\/\s*(\d+)\s*[·•]\s*Кидок\s*(\d+)\s*\/\s*(\d+)/i);
+    return {
+      left: scoreMatch ? parseInt(scoreMatch[1], 10) : null,
+      right: scoreMatch ? parseInt(scoreMatch[2], 10) : null,
+      frame: frameMatch ? parseInt(frameMatch[1], 10) : 1,
+      maxFrames: frameMatch ? parseInt(frameMatch[2], 10) : MAX_FRAMES,
+      roll: frameMatch ? parseInt(frameMatch[3], 10) : 1,
+      turnText: /Твій хід/i.test(text) ? "me" : (/ОЧІКУЄМО ХІД|Хід:/i.test(text) ? "opponent" : "unknown"),
+      text
+    };
+  }
+
+  async function checkRemoteFinished(lobbyId) {
+    if (!lobbyId || matchFinished) return;
+    try {
+      const res = await fetch(`${DB_ROOT}/lobbies/${encodeURIComponent(lobbyId)}/status.json`);
+      if (!res.ok) return;
+      const status = await res.json();
+      if (status === "finished" || status === "ended" || status === null) {
+        matchFinished = true;
+      }
+    } catch (_) {}
+  }
+
+  function unlockIfStuck() {
+    const st = parseScoreboard();
+    getLobbyId();
+    const key = `${st.frame}-${st.roll}-${st.turnText}-${st.left}-${st.right}`;
+
+    if (key !== lastTurnKey) {
+      lastTurnKey = key;
+      clearTimeout(watchdogTimer);
+      watchdogTimer = setTimeout(() => {
+        const now = parseScoreboard();
+        if (now.turnText === "opponent") {
+          const throwBtn = Array.from(document.querySelectorAll("button")).find((b) =>
+            /кинути кулю/i.test(b.textContent || "")
+          );
+          if (throwBtn) {
+            throwBtn.disabled = false;
+            throwBtn.textContent = "КИНУТИ КУЛЮ";
+          }
+          resetPinsSafe();
+        }
+      }, TURN_WATCHDOG_MS);
+    }
+
+    const hasResultModal = Boolean(
+      document.querySelector('[class*="result"], [class*="gameover"], [class*="finish"], [id*="result"], [id*="gameover"]')
+    );
+    if (
+      hasResultModal ||
+      (st.frame >= st.maxFrames && /результат|перемож|фінал|заверш|підсумок|матч закінч/i.test(st.text))
+    ) {
+      matchFinished = true;
+    }
+
+    if (lastLobbyId && !matchFinished) {
+      checkRemoteFinished(lastLobbyId);
+    }
+  }
+
+  async function deleteLobbyNow(lobbyId) {
+    if (!lobbyId || cleanupDone) return;
+    cleanupDone = true;
+    ensureSyncDelete();
+    try {
+      if (window.BowlingSync && typeof window.BowlingSync.deleteLobby === "function") {
+        await window.BowlingSync.deleteLobby(lobbyId);
+      } else {
+        await fetch(`${DB_ROOT}/lobbies/${encodeURIComponent(lobbyId)}.json`, {
+          method: "DELETE",
+          keepalive: true
+        });
+      }
+    } catch (_) {}
+  }
+
+  function resetLocalLobbyState() {
+    matchFinished = false;
+    cleanupDone = false;
+    lastTurnKey = "";
+    lastLobbyId = "";
+    clearTimeout(watchdogTimer);
+    window.currentLobbyId = null;
+    window.lobbyId = null;
+    clearUrlLobbyParams();
+  }
+
+  function hookMenuExitCleanup() {
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest("button, a");
+      if (!btn) return;
+      const label = (btn.textContent || "").trim();
+
+      if (/в меню|вийти|скасувати|головне меню/i.test(label) && matchFinished) {
+        const lobbyId = getLobbyId();
+        deleteLobbyNow(lobbyId).finally(resetLocalLobbyState);
+      }
+
+      if (/створити лобі|нова гра|грати знову/i.test(label)) {
+        resetLocalLobbyState();
+      }
+    }, true);
+  }
+
+  function tick() {
+    ensureSyncDelete();
+    patchThrowLogic();
+    resetPinsSafe();
+    unlockIfStuck();
+  }
+
+  hookMenuExitCleanup();
+  tick();
+  setInterval(tick, 1200);
+})();
+</script>
+  <script>
+(function () {
+  const DB_ROOT = "https://detoxbotai-default-rtdb.europe-west1.firebasedatabase.app";
+
+  // 1. Зупиняємо зайві інтервали з попереднього патчу, якщо вони лишилися в глобальному контексті
+  if (window.__detoxExtraInterval) {
+    clearInterval(window.__detoxExtraInterval);
+  }
+
+  // 2. Додатковий перехоплювач виходу з фінального екрана/модалки в меню
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a, [role='button']");
+    if (!btn) return;
+
+    const label = (btn.textContent || "").trim().toLowerCase();
+    const modal = btn.closest('[class*="result"], [class*="gameover"], [class*="finish"], [class*="modal"], [id*="result"], [id*="gameover"]');
+    const isMenuBtn = /в меню|головне меню|вийти|завершити|назад|до лобі/i.test(label);
+
+    if (isMenuBtn && modal) {
+      const params = new URLSearchParams(location.search);
+      const lobbyId =
+        (window.BowlingSync && typeof window.BowlingSync.getLobbyIdFromUrl === "function" && window.BowlingSync.getLobbyIdFromUrl()) ||
+        params.get("lobby") ||
+        params.get("duel") ||
+        params.get("room") ||
+        window.currentLobbyId ||
+        window.lobbyId ||
+        "";
+
+      if (lobbyId) {
+        if (window.BowlingSync && typeof window.BowlingSync.deleteLobby === "function") {
+          window.BowlingSync.deleteLobby(lobbyId).catch(() => {});
+        } else {
+          fetch(`${DB_ROOT}/lobbies/${encodeURIComponent(lobbyId)}.json`, {
+            method: "DELETE",
+            keepalive: true
+          }).catch(() => {});
+        }
+      }
+
+      window.currentLobbyId = null;
+      window.lobbyId = null;
+      try {
+        const url = new URL(window.location.href);
+        ["lobby", "duel", "room"].forEach((k) => url.searchParams.delete(k));
+        history.replaceState(null, "", url.toString());
+      } catch (_) {}
+    }
+  }, true);
+
+  // 3. Якщо у грі є власний ресет кеглів, підв'язуємо його тільки після завершення кидка (через подію/кнопку)
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn || !/кинути кулю/i.test(btn.textContent || "")) return;
+    setTimeout(() => {
+      if (typeof window.resetBowlingPins === "function" && document.querySelector('[data-pins-empty="1"]')) {
+        try { window.resetBowlingPins(); } catch (_) {}
+      }
+    }, 1800);
+  }, true);
+})();
+</script>
+  <script>
+(function () {
+  const DB_ROOT = "https://detoxbotai-default-rtdb.europe-west1.firebasedatabase.app";
+  const PARAM_KEYS = ["lobby", "duel", "room"];
+
+  // Зберігаємо активний lobbyId у sessionStorage, щоб випадковий клік не затер його до фіналу
+  function readUrlLobbyId() {
+    const p = new URLSearchParams(location.search);
+    for (const k of PARAM_KEYS) {
+      const v = p.get(k);
+      if (v) return String(v).trim();
+    }
+    return "";
+  }
+
+  function syncSavedLobbyId() {
+    const active =
+      (window.BowlingSync && typeof window.BowlingSync.getLobbyIdFromUrl === "function" && window.BowlingSync.getLobbyIdFromUrl()) ||
+      readUrlLobbyId() ||
+      window.currentLobbyId ||
+      window.lobbyId ||
+      "";
+    if (active) {
+      try { sessionStorage.setItem("__detoxActiveLobbyId", String(active).trim()); } catch (_) {}
+      window.currentLobbyId = window.currentLobbyId || String(active).trim();
+      window.lobbyId = window.lobbyId || String(active).trim();
+    }
+  }
+
+  function clearSavedAndUrlLobby() {
+    try { sessionStorage.removeItem("__detoxActiveLobbyId"); } catch (_) {}
+    window.currentLobbyId = null;
+    window.lobbyId = null;
+    try {
+      const url = new URL(location.href);
+      PARAM_KEYS.forEach((k) => url.searchParams.delete(k));
+      history.replaceState(null, "", url.toString());
+    } catch (_) {}
+  }
+
+  function deleteLobbyJson(id) {
+    if (!id) return Promise.resolve();
+    const cleanId = encodeURIComponent(String(id).trim());
+    if (window.BowlingSync && typeof window.BowlingSync.deleteLobby === "function") {
+      return window.BowlingSync.deleteLobby(id).catch(() =>
+        fetch(`${DB_ROOT}/lobbies/${cleanId}.json`, { method: "DELETE", keepalive: true }).catch(() => {})
+      );
+    }
+    return fetch(`${DB_ROOT}/lobbies/${cleanId}.json`, { method: "DELETE", keepalive: true }).catch(() => {});
+  }
+
+  // Страховка: якщо попередній скрипт затер ID під час звичайного кліку — відновлюємо з sessionStorage
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a, [role='button']");
+    if (!btn) {
+      syncSavedLobbyId();
+      return;
+    }
+
+    const label = (btn.textContent || "").trim().toLowerCase();
+    const modal = btn.closest('[class*="result"], [class*="gameover"], [class*="finish"], [class*="modal"], [id*="result"], [id*="gameover"]');
+    const isMenuBtn = /в меню|головне меню|вийти|завершити|назад|до лобі/i.test(label);
+
+    let savedId = "";
+    try { savedId = sessionStorage.getItem("__detoxActiveLobbyId") || ""; } catch (_) {}
+
+    if (isMenuBtn && modal) {
+      const lobbyId = readUrlLobbyId() || window.currentLobbyId || window.lobbyId || savedId;
+      deleteLobbyJson(lobbyId).finally(clearSavedAndUrlLobby);
+      return;
+    }
+
+    // Якщо це не вихід із фіналу — повертаємо затертий ID назад у стан/URL
+    if (savedId && !readUrlLobbyId()) {
+      window.currentLobbyId = savedId;
+      window.lobbyId = savedId;
+      try {
+        const url = new URL(location.href);
+        if (!url.searchParams.get("lobby")) {
+          url.searchParams.set("lobby", savedId);
+          history.replaceState(null, "", url.toString());
+        }
+      } catch (_) {}
+    } else {
+      syncSavedLobbyId();
+    }
+  }, false);
+
+  syncSavedLobbyId();
+  setInterval(syncSavedLobbyId, 1500);
+})();
+</script>
+  <script>
+(function () {
+  const DB_ROOT = "https://detoxbotai-default-rtdb.europe-west1.firebasedatabase.app";
+  const STORAGE_KEY = "__detoxActiveLobbyId";
+  const PARAM_KEYS = ["lobby", "duel", "room"];
+
+  function getSavedLobbyId() {
+    try {
+      return (sessionStorage.getItem(STORAGE_KEY) || "").trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function hasFinalScreen() {
+    const text = (document.body && document.body.innerText) || "";
+    const modal = document.querySelector(
+      '[class*="result"], [class*="gameover"], [class*="finish"], [id*="result"], [id*="gameover"]'
+    );
+    return Boolean(modal) || /результат|перемож|фінал|матч закінч/i.test(text);
+  }
+
+  // Чистимо sessionStorage і URL при старті нової гри, щоб не тягнувся попередній ID
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a, [role='button']");
+    if (!btn) return;
+    const label = (btn.textContent || "").trim().toLowerCase();
+    if (/створити лобі|нова гра|грати знову/i.test(label)) {
+      try { sessionStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      window.currentLobbyId = null;
+      window.lobbyId = null;
+      try {
+        const url = new URL(location.href);
+        PARAM_KEYS.forEach((k) => url.searchParams.delete(k));
+        history.replaceState(null, "", url.toString());
+      } catch (_) {}
+    }
+  }, true);
+
+  // Страховка: якщо з фінального екрана вийшли, а DELETE не встиг завершитися до вивантаження сторінки
+  function flushDeleteOnLeave() {
+    if (!hasFinalScreen()) return;
+    const lobbyId = window.currentLobbyId || window.lobbyId || getSavedLobbyId();
+    if (!lobbyId) return;
+    const url = `${DB_ROOT}/lobbies/${encodeURIComponent(lobbyId)}.json`;
+    try {
+      fetch(url, { method: "DELETE", keepalive: true }).catch(() => {});
+    } catch (_) {}
+  }
+
+  window.addEventListener("pagehide", flushDeleteOnLeave);
+})();
+</script>
 </body>
 </html>
