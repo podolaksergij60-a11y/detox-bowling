@@ -2303,5 +2303,122 @@ if (joinBtn && typeof confirmJoinById === "function") joinBtn.onclick = confirmJ
   window.addEventListener("pagehide", flushDeleteOnLeave);
 })();
 </script>
+  <script>
+(function () {
+  const DB_ROOT = "https://detoxbotai-default-rtdb.europe-west1.firebasedatabase.app";
+
+  function getLobbyId() {
+    const p = new URLSearchParams(location.search);
+    return (
+      (window.BowlingSync && typeof window.BowlingSync.getLobbyIdFromUrl === "function" && window.BowlingSync.getLobbyIdFromUrl()) ||
+      p.get("lobby") || p.get("duel") || p.get("room") ||
+      window.currentLobbyId || window.lobbyId ||
+      (sessionStorage.getItem("__detoxActiveLobbyId") || "")
+    ).toString().trim();
+  }
+
+  // Малюємо резервні 10 кеглів у зеленій зоні canvas, якщо гра затерла їх і не відновила
+  function drawFallbackPinsIfEmpty() {
+    const canvas = document.querySelector("canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext && canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    if (!w || !h) return;
+
+    // Перевіряємо, чи в зоні кеглів (верхній центр доріжки) є хоч щось біле/світле
+    const checkX = Math.floor(w * 0.5);
+    const checkY = Math.floor(h * 0.34);
+    let hasPinPixel = false;
+    try {
+      const img = ctx.getImageData(Math.max(0, checkX - 45), Math.max(0, checkY - 25), 90, 50).data;
+      for (let i = 0; i < img.length; i += 16) {
+        if (img[i] > 210 && img[i + 1] > 210 && img[i + 2] > 210) {
+          hasPinPixel = true;
+          break;
+        }
+      }
+    } catch (_) {
+      return;
+    }
+
+    if (hasPinPixel) return;
+
+    // Класична піраміда з 10 кеглів у верхній частині доріжки
+    const rows = [
+      [0],
+      [-1, 1],
+      [-2, 0, 2],
+      [-3, -1, 1, 3]
+    ];
+    const baseY = h * 0.31;
+    const stepX = Math.max(10, w * 0.032);
+    const stepY = Math.max(9, h * 0.022);
+    const r = Math.max(4, Math.min(8, w * 0.012));
+
+    ctx.save();
+    rows.forEach((row, rIdx) => {
+      row.forEach((offset) => {
+        const x = w * 0.5 + offset * stepX;
+        const y = baseY + rIdx * stepY;
+        ctx.beginPath();
+        ctx.ellipse(x, y, r * 0.72, r * 1.15, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#f4f6f5";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#c62828";
+        ctx.stroke();
+      });
+    });
+    ctx.restore();
+  }
+
+  // Синхронізуємо текст кнопки/статусу з реальним turn у Firebase, якщо клієнти розійшлися
+  async function syncTurnDesync() {
+    const lobbyId = getLobbyId();
+    if (!lobbyId) return;
+    try {
+      const res = await fetch(`${DB_ROOT}/lobbies/${encodeURIComponent(lobbyId)}.json`, { cache: "no-store" });
+      if (!res.ok) return;
+      const lobby = await res.json();
+      if (!lobby || !lobby.turn) return;
+
+      const text = document.body.innerText || "";
+      const btn = Array.from(document.querySelectorAll("button")).find((b) =>
+        /кинути кулю|очікуємо хід/i.test(b.textContent || "")
+      );
+      if (!btn) return;
+
+      const isMyTurnUi = /Твій хід/i.test(text);
+      const isHost = Boolean(lobby.host && lobby.host.id && window.Telegram?.WebApp?.initDataUnsafe?.user?.id === lobby.host.id);
+      const expectedMyTurn = (lobby.turn === "host" && isHost) || (lobby.turn === "guest" && !isHost);
+
+      if (typeof isHost === "boolean" && lobby.host?.id && window.Telegram?.WebApp?.initDataUnsafe?.user?.id) {
+        if (expectedMyTurn && !isMyTurnUi) {
+          btn.disabled = false;
+          btn.textContent = "🎳 КИНУТИ КУЛЮ";
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Перевіряємо стан після кожного кидка й періодично
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn || !/кинути кулю/i.test(btn.textContent || "")) return;
+    setTimeout(() => {
+      drawFallbackPinsIfEmpty();
+      syncTurnDesync();
+    }, 1400);
+  }, true);
+
+  setInterval(() => {
+    drawFallbackPinsIfEmpty();
+    syncTurnDesync();
+  }, 2500);
+})();
+</script>
 </body>
 </html>
