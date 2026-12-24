@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DETOX AI — Bowling 3D Lane</title>
+  <style>
+    :root {
+      --bg: #050806;
+      --neon: #22ff55;
+      --neon-soft: rgba(34, 255, 85, 0.35);
+      --panel: rgba(10, 18, 12, 0.88);
+      --text: #f3fff6;
+      --muted: #8fb89a;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 50% 18%, #0f2916 0%, var(--bg) 70%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .top-hud {
+      display: grid;
+      grid-template-columns: auto auto 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px 6px;
+      z-index: 10;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1.5px solid var(--neon);
+      box-shadow: 0 0 12px var(--neon-soft);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .pill.score-pill {
+      flex-direction: column;
+      gap: 0;
+      line-height: 1.05;
+      padding: 0 18px;
+    }
+
+    .pill.score-pill span {
+      font-size: 9px;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+    }
+
+    .pill.score-pill strong {
+      font-size: 17px;
+      color: var(--neon);
+    }
+
+    .pill.icon-btn {
+      width: 40px;
+      padding: 0;
+      font-size: 16px;
+    }
+
+    .pill.off {
+      opacity: 0.48;
+      border-color: rgba(255,255,255,0.22);
+      box-shadow: none;
+    }
+
+    .sub-hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 14px 8px;
+      font-size: 12px;
+      color: var(--muted);
+      border-bottom: 1px solid rgba(34, 255, 85, 0.22);
+    }
+
+    .sub-hud .mode {
+      color: var(--text);
+      font-weight: 800;
+      letter-spacing: 0.6px;
+    }
+
+    .sub-hud .turn {
+      color: var(--neon);
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(34, 255, 85, 0.5);
+      background: rgba(34, 255, 85, 0.1);
+    }
+
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .banner {
+      position: absolute;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%) scale(0.94);
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(6, 16, 9, 0.92);
+      border: 1.5px solid var(--neon);
+      box-shadow: 0 0 20px var(--neon-soft);
+      font-weight: 900;
+      font-size: 15px;
+      letter-spacing: 0.8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+
+    .banner.show {
+      opacity: 1;
+      transform: translateX(-50%) scale(1);
+    }
+
+    .controls {
+      padding: 8px 12px 14px;
+      background: linear-gradient(180deg, rgba(8,14,10,0.92), #050806);
+      border-top: 1px solid rgba(34,255,85,0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .meter-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--muted);
+      letter-spacing: 0.4px;
+    }
+
+    .meter-wrap {
+      position: relative;
+      height: 18px;
+      border-radius: 6px;
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 18% 18% 28% 18% 18%;
+      border: 1px solid rgba(255,255,255,0.18);
+    }
+
+    .m-red { background: #ef4444; }
+    .m-yel { background: #f59e0b; }
+    .m-grn { background: #22c55e; }
+
+    .meter-cursor {
+      position: absolute;
+      top: -2px;
+      bottom: -2px;
+      width: 9px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #ffffff;
+      border-radius: 3px;
+      box-shadow: 0 0 10px #fff;
+      pointer-events: none;
+    }
+
+    #aimRange {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+      margin: 0;
+    }
+
+    .meter-container { position: relative; }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 8px;
+    }
+
+    .throw-btn {
+      height: 48px;
+      border: none;
+      border-radius: 14px;
+      background: linear-gradient(90deg, #16a34a, #4ade80);
+      color: #041308;
+      font-size: 15px;
+      font-weight: 900;
+      letter-spacing: 0.7px;
+      box-shadow: 0 0 22px rgba(74, 222, 128, 0.45);
+      cursor: pointer;
+    }
+
+    .throw-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .sec-btn {
+      height: 48px;
+      padding: 0 14px;
+      border-radius: 14px;
+      border: 1px solid rgba(34,255,85,0.45);
+      background: rgba(16,32,20,0.9);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .lb-mini {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      font-size: 11px;
+    }
+
+    .lb-chip {
+      flex: 0 0 auto;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+  </style>
+</head>
+<body>
+  <div class="top-hud">
+    <div class="pill">🏆 <strong id="bestVal">0</strong></div>
+    <button class="pill icon-btn" id="musicBtn" type="button" title="Музика">🎵</button>
+    <div class="pill score-pill">
+      <span>РАХУНОК</span>
+      <strong id="scoreVal">0</strong>
+    </div>
+    <button class="pill icon-btn" id="soundBtn" type="button" title="Звук">🔊</button>
+  </div>
+
+  <div class="sub-hud">
+    <span class="mode" id="modeLabel">СОЛО</span>
+    <span id="frameLabel">Фрейм 1/3 • Кидок 1/2</span>
+    <span class="turn" id="turnLabel">Твій хід</span>
+  </div>
+
+  <div class="stage">
+    <canvas id="laneCanvas"></canvas>
+    <div class="banner" id="banner">СТРАЙК!</div>
+  </div>
+
+  <div class="controls">
+    <div class="meter-labels">
+      <span>◀ ЛІВО (КРАЙ)</span>
+      <span>ЗЕЛЕНИЙ ЦЕНТР</span>
+      <span>ПРАВО (КРАЙ) ▶</span>
+    </div>
+    <div class="meter-container">
+      <div class="meter-wrap">
+        <div class="m-red"></div>
+        <div class="m-yel"></div>
+        <div class="m-grn"></div>
+        <div class="m-yel"></div>
+        <div class="m-red"></div>
+      </div>
+      <div class="meter-cursor" id="meterCursor"></div>
+      <input id="aimRange" type="range" min="-1" max="1" step="0.01" value="0" />
+    </div>
+
+    <div class="btn-row">
+      <button class="throw-btn" id="throwBtn" type="button">🎳 КИНУТИ КУЛЮ</button>
+      <button class="sec-btn" id="resetBtn" type="button">Нова</button>
+      <button class="sec-btn" id="sendBtn" type="button">У бот</button>
+    </div>
+
+    <div class="lb-mini" id="lbMini"></div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) { tg.ready(); tg.expand(); }
+
+    const params = new URLSearchParams(location.search);
+    const oppName = params.get("opp_name") || "";
+    const oppUser = params.get("opp_user") || "";
+    const playerName = tg?.initDataUnsafe?.user?.first_name || "Гравець";
+
+    const modeLabel = document.getElementById("modeLabel");
+    if (oppName || oppUser) {
+      modeLabel.textContent = `ДУЕЛЬ vs ${oppUser ? "@" + oppUser : oppName}`;
+    }
+
+    // Звук через Web Audio
+    let soundOn = true;
+    let musicOn = false;
+    let actx = null;
+    let bgInterval = null;
+
+    function ensureAudio() {
+      if (!actx) {
+        const C = window.AudioContext || window.webkitAudioContext;
+        if (C) actx = new C();
+      }
+      if (actx && actx.state === "suspended") actx.resume().catch(() => {});
+    }
+
+    function beep(freq, dur, type = "triangle", vol = 0.08) {
+      if (!soundOn || !actx) return;
+      const t = actx.currentTime;
+      const o = actx.createOscillator();
+      const g = actx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t); o.stop(t + dur);
+    }
+
+    const musicBtn = document.getElementById("musicBtn");
+    const soundBtn = document.getElementById("soundBtn");
+
+    function syncAudioUI() {
+      musicBtn.classList.toggle("off", !musicOn);
+      soundBtn.classList.toggle("off", !soundOn);
+    }
+
+    musicBtn.addEventListener("click", () => {
+      ensureAudio();
+      musicOn = !musicOn;
+      clearInterval(bgInterval);
+      if (musicOn) {
+        const seq = [146.83, 174.61, 196.0, 220.0, 174.61];
+        let i = 0;
+        bgInterval = setInterval(() => {
+          if (musicOn && actx) beep(seq[i++ % seq.length], 0.22, "sine", 0.03);
+        }, 420);
+      }
+      syncAudioUI();
+    });
+
+    soundBtn.addEventListener("click", () => {
+      ensureAudio();
+      soundOn = !soundOn;
+      syncAudioUI();
+    });
+    syncAudioUI();
+
+    // Лідерборд
+    const LB_KEY = "detox_bowling_3d_lb";
+    const seedLb = [
+      { name: "Сатурн", score: 54 },
+      { name: "Грішаня", score: 42 },
+      { name: "Вася", score: 30 }
+    ];
+
+    function getLb() {
+      try {
+        const d = JSON.parse(localStorage.getItem(LB_KEY));
+        if (Array.isArray(d) && d.length) return d;
+      } catch (_) {}
+      return seedLb.slice();
+    }
+
+    function saveLb(list) {
+      try { localStorage.setItem(LB_KEY, JSON.stringify(list.slice(0, 8))); } catch (_) {}
+    }
+
+    const lbMini = document.getElementById("lbMini");
+    function renderLb() {
+      const list = getLb().sort((a, b) => b.score - a.score).slice(0, 5);
+      lbMini.replaceChildren();
+      list.forEach((r, idx) => {
+        const el = document.createElement("div");
+        el.className = "lb-chip";
+        el.textContent = `#${idx + 1} ${r.name}: ${r.score}`;
+        lbMini.appendChild(el);
+      });
+    }
+
+    // Canvas і 2.5D перспектива
+    const canvas = document.getElementById("laneCanvas");
+    const ctx = canvas.getContext("2d");
+    let W = 360, H = 560, dpr = 1;
+
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = Math.max(280, r.width);
+      H = Math.max(360, r.height);
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    // Координати доріжки: z = 0 (лінія кидка) -> z = 1 (кеглі)
+    function project(xNorm, z) {
+      const topY = H * 0.24;
+      const botY = H * 0.94;
+      const y = botY - (botY - topY) * z;
+      const halfWTop = Math.min(W * 0.19, 86);
+      const halfWBot = Math.min(W * 0.48, 220);
+      const halfW = halfWBot + (halfWTop - halfWBot) * z;
+      const scale = 1 - z * 0.62;
+      return { x: W * 0.5 + xNorm * halfW, y, scale };
+    }
+
+    function createRack() {
+      const layout = [
+        [0, 0.96],
+        [-0.22, 0.92], [0.22, 0.92],
+        [-0.44, 0.88], [0, 0.88], [0.44, 0.88],
+        [-0.66, 0.84], [-0.22, 0.84], [0.22, 0.84], [0.66, 0.84]
+      ];
+      return layout.map(([x, z]) => ({
+        x, z, vx: 0, vy: 0, vz: 0, fall: 0, down: false
+      }));
+    }
+
+    const MAX_FRAMES = 3;
+    const game = {
+      frame: 1,
+      roll: 1,
+      score: 0,
+      best: getLb()[0]?.score || 0,
+      phase: "aim", // aim | rolling | done
+      settle: 0,
+      aim: 0,
+      pins: createRack(),
+      ball: { x: 0, z: 0.06, vx: 0, vz: 0, spin: 0 }
+    };
+
+    const aimRange = document.getElementById("aimRange");
+    const meterCursor = document.getElementById("meterCursor");
+    const throwBtn = document.getElementById("throwBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const sendBtn = document.getElementById("sendBtn");
+    const banner = document.getElementById("banner");
+
+    const bestVal = document.getElementById("bestVal");
+    const scoreVal = document.getElementById("scoreVal");
+    const frameLabel = document.getElementById("frameLabel");
+    const turnLabel = document.getElementById("turnLabel");
+
+    function showBanner(text) {
+      banner.textContent = text;
+      banner.classList.add("show");
+      clearTimeout(showBanner._t);
+      showBanner._t = setTimeout(() => banner.classList.remove("show"), 1350);
+    }
+
+    function syncHUD() {
+      bestVal.textContent = String(game.best);
+      scoreVal.textContent = String(game.score);
+      frameLabel.textContent = `Фрейм ${Math.min(game.frame, MAX_FRAMES)}/${MAX_FRAMES} • Кидок ${game.roll}/2`;
+      turnLabel.textContent = game.phase === "done" ? "Фінал" : "Твій хід";
+      throwBtn.disabled = game.phase !== "aim";
+      const pct = (game.aim * 0.5 + 0.5) * 100;
+      meterCursor.style.left = `${pct}%`;
+    }
+
+    aimRange.addEventListener("input", () => {
+      game.aim = Number(aimRange.value) || 0;
+      if (game.phase === "aim") game.ball.x = game.aim * 0.55;
+      syncHUD();
+    });
+
+    function throwBall() {
+      if (game.phase !== "aim") return;
+      ensureAudio();
+      game.phase = "rolling";
+      game.ball.z = 0.06;
+      game.ball.x = game.aim * 0.55;
+      // Центр шкали дає чистий удар у центр піраміди
+      game.ball.vx = -game.aim * 0.16;
+      game.ball.vz = 0.022;
+      game.ball.spin = -game.aim * 0.06;
+      beep(140, 0.16, "sawtooth", 0.05);
+      syncHUD();
+    }
+
+    throwBtn.addEventListener("click", throwBall);
+
+    function resetGame() {
+      game.frame = 1;
+      game.roll = 1;
+      game.score = 0;
+      game.phase = "aim";
+      game.aim = 0;
+      aimRange.value = "0";
+      game.pins = createRack();
+      game.ball = { x: 0, z: 0.06, vx: 0, vz: 0, spin: 0 };
+      syncHUD();
+      renderLb();
+    }
+
+    resetBtn.addEventListener("click", resetGame);
+
+    sendBtn.addEventListener("click", () => {
+      const payload = JSON.stringify({
+        type: "bowling_score",
+        player: playerName,
+        opponent: oppUser || oppName || null,
+        score: game.score
+      });
+      if (tg?.sendData) {
+        tg.sendData(payload);
+        showBanner("Надіслано в бота");
+      } else {
+        showBanner(`Рахунок: ${game.score}`);
+      }
+    });
+
+    function finishRoll() {
+      const knocked = game.pins.filter(p => p.down).length;
+      game.score += knocked;
+      if (game.score > game.best) game.best = game.score;
+
+      const allDown = knocked === game.pins.length;
+      if (allDown && game.roll === 1) {
+        game.score += 10;
+        showBanner("СТРАЙК! +10");
+        beep(680, 0.25, "triangle", 0.09);
+        nextFrame();
+      } else if (allDown && game.roll === 2) {
+        game.score += 5;
+        showBanner("СПЕА! +5");
+        beep(520, 0.2, "triangle", 0.08);
+        nextFrame();
+      } else if (game.roll === 1) {
+        showBanner(`Збито: ${knocked}`);
+        game.roll = 2;
+        game.phase = "aim";
+        game.ball = { x: game.aim * 0.55, z: 0.06, vx: 0, vz: 0, spin: 0 };
+        syncHUD();
+      } else {
+        showBanner(`Раунд: ${knocked}`);
+        nextFrame();
+      }
+    }
+
+    function nextFrame() {
+      if (game.frame >= MAX_FRAMES) {
+        game.phase = "done";
+        const lb = getLb();
+        lb.push({ name: playerName, score: game.score });
+        saveLb(lb);
+        renderLb();
+        showBanner(`Фінал! ${game.score} очок`);
+        syncHUD();
+        return;
+      }
+      game.frame++;
+      game.roll = 1;
+      game.phase = "aim";
+      game.pins = createRack();
+      game.ball = { x: game.aim * 0.55, z: 0.06, vx: 0, vz: 0, spin: 0 };
+      syncHUD();
+    }
+
+    function step() {
+      const b = game.ball;
+      if (game.phase === "rolling") {
+        b.x += b.vx + b.spin;
+        b.z += b.vz;
+        b.vx *= 0.985;
+
+        if (b.x < -0.92) { b.x = -0.92; b.vx = Math.abs(b.vx) * 0.5; }
+        if (b.x > 0.92)  { b.x = 0.92;  b.vx = -Math.abs(b.vx) * 0.5; }
+
+        for (const p of game.pins) {
+          if (p.down) continue;
+          const dx = p.x - b.x;
+          const dz = p.z - b.z;
+          if (Math.hypot(dx, dz) < 0.24) {
+            p.down = true;
+            p.vx = dx * 2.4 + b.vx * 1.4 + (Math.random() - 0.5) * 0.4;
+            p.vz = 0.014 + Math.random() * 0.012;
+            beep(340 + Math.random() * 220, 0.09, "square", 0.045);
+          }
+        }
+
+        // Ланцюговий удар між кеглями
+        for (let i = 0; i < game.pins.length; i++) {
+          const a = game.pins[i];
+          if (!a.down) continue;
+          for (let j = 0; j < game.pins.length; j++) {
+            if (i === j) continue;
+            const c = game.pins[j];
+            if (c.down) continue;
+            if (Math.hypot(a.x - c.x, a.z - c.z) < 0.22) {
+              c.down = true;
+              c.vx = (c.x - a.x) * 2.2 + a.vx * 0.6;
+              c.vz = 0.01;
+            }
+          }
+        }
+
+        if (b.z > 1.06) {
+          game.phase = "settle";
+          game.settle = 48;
+        }
+      }
+
+      for (const p of game.pins) {
+        if (!p.down) continue;
+        p.x += p.vx * 0.05;
+        p.z += p.vz;
+        p.vx *= 0.92;
+        p.fall = Math.min(1, p.fall + 0.09);
+      }
+
+      if (game.phase === "settle") {
+        if (--game.settle <= 0) finishRoll();
+      }
+    }
+
+    function drawLane() {
+      ctx.clearRect(0, 0, W, H);
+
+      const tl = project(-1, 1);
+      const tr = project(1, 1);
+      const br = project(1, 0);
+      const bl = project(-1, 0);
+
+      // Неонова арка позаду кеглів
+      ctx.save();
+      ctx.strokeStyle = "#22ff55";
+      ctx.lineWidth = 4;
+      ctx.shadowColor = "#22ff55";
+      ctx.shadowBlur = 18;
+      ctx.strokeRect(tl.x + 8, tl.y - 44, (tr.x - tl.x) - 16, 48);
+      ctx.restore();
+
+      // Доріжка
+      const grad = ctx.createLinearGradient(0, tl.y, 0, bl.y);
+      grad.addColorStop(0, "#5c3b1e");
+      grad.addColorStop(1, "#b47b44");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(tl.x, tl.y);
+      ctx.lineTo(tr.x, tr.y);
+      ctx.lineTo(br.x, br.y);
+      ctx.lineTo(bl.x, bl.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Неонові краї
+      ctx.strokeStyle = "#22ff55";
+      ctx.lineWidth = 3;
+      ctx.shadowColor = "#22ff55";
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.moveTo(tl.x, tl.y); ctx.lineTo(bl.x, bl.y);
+      ctx.moveTo(tr.x, tr.y); ctx.lineTo(br.x, br.y);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Графіті DETOX / VIRUS на дереві
+      ctx.save();
+      ctx.globalAlpha = 0.28;
+      ctx.font = "900 18px system-ui";
+      ctx.fillStyle = "#1b120b";
+      ctx.fillText("DETOX", W * 0.56, H * 0.57);
+      ctx.fillText("VIRUS", W * 0.26, H * 0.72);
+      ctx.restore();
+
+      // Стрілки прицілу на доріжці
+      for (const zArrow of [0.35, 0.45, 0.55]) {
+        const p = project(0, zArrow);
+        const s = 14 * p.scale;
+        ctx.fillStyle = "rgba(34,255,85,0.45)";
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - s);
+        ctx.lineTo(p.x + s * 1.3, p.y + s * 0.5);
+        ctx.lineTo(p.x, p.y);
+        ctx.lineTo(p.x - s * 1.3, p.y + s * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Кеглі (від дальніх до ближніх)
+      const sortedPins = game.pins.slice().sort((a, b) => b.z - a.z);
+      for (const p of sortedPins) {
+        const pr = project(p.x, p.z);
+        const h = 44 * pr.scale;
+        const w = 15 * pr.scale;
+
+        ctx.save();
+        ctx.translate(pr.x, pr.y);
+        if (p.down) {
+          ctx.rotate(p.vx * 0.8);
+          ctx.globalAlpha = Math.max(0.2, 1 - p.fall * 0.7);
+        }
+
+        // Тінь
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+        ctx.beginPath();
+        ctx.ellipse(0, 2, w * 0.8, w * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Корпус кеглі
+        ctx.fillStyle = "#f8fafc";
+        ctx.beginPath();
+        ctx.roundRect(-w * 0.5, -h, w, h, w * 0.45);
+        ctx.fill();
+
+        // Зелена смужка
+        ctx.fillStyle = "#16a34a";
+        ctx.fillRect(-w * 0.42, -h * 0.65, w * 0.84, Math.max(2, h * 0.1));
+        ctx.restore();
+      }
+
+      // Куля-вірус у перспективі
+      const bp = project(game.ball.x, game.ball.z);
+      const r = 34 * bp.scale;
+      ctx.save();
+      ctx.translate(bp.x, bp.y);
+
+      const bg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+      bg.addColorStop(0, "#86efac");
+      bg.addColorStop(0.55, "#16a34a");
+      bg.addColorStop(1, "#052e16");
+
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Шипики вірусу
+      ctx.fillStyle = "#22c55e";
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * r * 0.96, Math.sin(ang) * r * 0.96, r * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Отвори кулі
+      ctx.fillStyle = "#041308";
+      ctx.beginPath();
+      ctx.arc(-r * 0.18, -r * 0.12, r * 0.12, 0, Math.PI * 2);
+      ctx.arc(r * 0.14, -r * 0.16, r * 0.12, 0, Math.PI * 2);
+      ctx.arc(-r * 0.02, r * 0.08, r * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function loop() {
+      step();
+      drawLane();
+      requestAnimationFrame(loop);
+    }
+
+    resetGame();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
