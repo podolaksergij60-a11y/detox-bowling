@@ -1715,31 +1715,102 @@
       confirmJoinById();
     }
   </script>
-  <script type="module">
-    import {
-      getLobbyIdFromUrl,
-      getLobby,
-      createLobby,
-      joinLobby,
-      patchLobby,
-      watchLobby,
-    } from "./bowling-lobby-sync.js?v=6";
+    <script>
+    (function () {
+      const FB_URL = "https://detoxbotai-default-rtdb.europe-west1.firebasedatabase.app";
+      const ep = (id) => `${FB_URL}/lobbies/${encodeURIComponent(id)}.json`;
 
-    window.BowlingSync = {
-      getLobbyIdFromUrl,
-      getLobby,
-      createLobby,
-      joinLobby,
-      patchLobby,
-      watchLobby,
-    };
+      async function fbReq(id, method = "GET", body = null) {
+        const opts = { method };
+        if (body !== null) {
+          opts.headers = { "Content-Type": "application/json" };
+          opts.body = JSON.stringify(body);
+        }
+        const res = await fetch(ep(id), opts);
+        if (!res.ok) throw new Error(`FB ${res.status}`);
+        return res.json();
+      }
 
-    const inviteLobbyId = getLobbyIdFromUrl();
-    if (inviteLobbyId && !getDuelCodeFromEnv()) {
-      openJoinRoom();
-      document.getElementById('joinIdInput').value = inviteLobbyId;
-      confirmJoinById();
-    }
+      window.BowlingSync = {
+        getLobbyIdFromUrl: () => {
+          const p = new URLSearchParams(window.location.search);
+          return p.get("lobby") || p.get("duel") || null;
+        },
+        getLobby: (id) => fbReq(id, "GET"),
+        createLobby: async (id, hostProfile) => {
+          const payload = {
+            id,
+            host: hostProfile,
+            guest: null,
+            status: "waiting",
+            startAt: null,
+            turn: "host",
+            frame: 1,
+            rollInFrame: 1,
+            scores: { host: 0, guest: 0 },
+            strikes: { host: 0, guest: 0 },
+            lastThrow: null,
+            updatedAt: Date.now(),
+          };
+          await fbReq(id, "PUT", payload);
+          if (typeof showToast === "function") showToast("☁️ Лобі створено");
+          return payload;
+        },
+        joinLobby: async (id, guestProfile) => {
+          const current = await fbReq(id, "GET");
+          if (!current) throw new Error("Лобі не знайдено в базі");
+          const patch = {
+            guest: guestProfile,
+            status: current.status === "countdown" || current.status === "playing" ? current.status : "ready",
+            updatedAt: Date.now(),
+          };
+          await fbReq(id, "PATCH", patch);
+          if (typeof showToast === "function") showToast("☁️ Ти в лобі!");
+          return { ...current, ...patch };
+        },
+        patchLobby: (id, patch) => fbReq(id, "PATCH", { ...patch, updatedAt: Date.now() }),
+        watchLobby: (id, onUpdate, onError) => {
+          let closed = false;
+          const es = new EventSource(ep(id));
+          let cur = null;
+          es.addEventListener("put", (e) => {
+            if (closed) return;
+            try {
+              const p = JSON.parse(e.data);
+              if (!p) return;
+              if (p.path === "/" || !p.path) {
+                cur = p.data || null;
+                onUpdate(cur);
+              } else if (cur && typeof cur === "object") {
+                const k = String(p.path).replace(/^\//, "");
+                if (k) {
+                  cur = { ...cur, [k]: p.data };
+                  onUpdate(cur);
+                }
+              }
+            } catch (err) { if (onError) onError(err); }
+          });
+          es.addEventListener("patch", (e) => {
+            if (closed) return;
+            try {
+              const p = JSON.parse(e.data);
+              if (p && p.data && typeof p.data === "object") {
+                cur = { ...(cur || {}), ...p.data };
+                onUpdate(cur);
+              }
+            } catch (err) { if (onError) onError(err); }
+          });
+          return () => { closed = true; es.close(); };
+        },
+      };
+
+      const inviteLobbyId = window.BowlingSync.getLobbyIdFromUrl();
+      if (inviteLobbyId && typeof getDuelCodeFromEnv === "function" && !getDuelCodeFromEnv()) {
+        openJoinRoom();
+        document.getElementById("joinIdInput").value = inviteLobbyId;
+        confirmJoinById();
+      }
+    })();
   </script>
 </body>
 </html>
